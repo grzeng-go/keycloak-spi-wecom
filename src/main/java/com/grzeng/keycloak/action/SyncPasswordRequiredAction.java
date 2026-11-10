@@ -16,6 +16,7 @@ import org.keycloak.credential.CredentialModel;
 import org.keycloak.credential.CredentialProvider;
 import org.keycloak.credential.PasswordCredentialProvider;
 import org.keycloak.credential.PasswordCredentialProviderFactory;
+import org.keycloak.models.AbstractKeycloakTransaction;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RequiredActionConfigModel;
 import org.keycloak.models.UserModel;
@@ -47,23 +48,48 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
         MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
         String passwordNew = formData.getFirst("password-new");
 
-        syncPassword(context, passwordNew);
-
-        // 继续执行原有的密码更新逻辑
+        // 执行原有的密码更新逻辑
         super.processAction(context);
+
+        // 3. 判断 Keycloak 密码更新是否成功
+        if (context.getStatus()
+                != RequiredActionContext.Status.SUCCESS) {
+
+            logger.info("Keycloak 密码更新未成功，不同步外部系统");
+            return;
+        }
+
+        // 注册事务提交后的回调
+        context.getSession()
+                .getTransactionManager()
+                .enlistAfterCompletion(
+                        new AbstractKeycloakTransaction() {
+                            @Override
+                            protected void commitImpl() {
+                                // 只有 Keycloak 原事务提交成功才会执行这里
+                                syncPassword(context, passwordNew);
+                            }
+
+                            @Override
+                            protected void rollbackImpl() {
+
+                            }
+                        }
+                );
     }
 
     /**
      * 同步密码
+     *
      * @param context
      * @param password
      */
     public void syncPassword(RequiredActionContext context, String password) {
         // 读取配置项（关键！）
         RequiredActionConfigModel config = context.getRealm().getRequiredActionConfigByAlias(getId());
-        String url   = config != null ? config.getConfigValue("url") : null;
-        String token      = config != null ? config.getConfigValue("token") : null;
-        String rsaKey        = config != null ? config.getConfigValue("rsaKey") : null;
+        String url = config != null ? config.getConfigValue("url") : null;
+        String token = config != null ? config.getConfigValue("token") : null;
+        String rsaKey = config != null ? config.getConfigValue("rsaKey") : null;
         logger.infof("【密码同步配置】 url=%s | token=%s | rsa key=%s", url, token, rsaKey);
 
         UserModel user = context.getUser();
@@ -86,21 +112,21 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
             if (userResponse != null && userResponse.getPanformJson() != null && userResponse.getPanformJson().getCoustom() != null) {
                 UserResponse.Coustom coustom = userResponse.getPanformJson().getCoustom();
                 if (coustom.getSuccess()) {
-                    logger.infof("【密码同步】成功, 响应=%s", coustom);
+                    logger.infof("【" + usernameForEasyGo + " 密码同步】成功, 响应=%s", coustom);
                 } else {
                     if (StringUtils.equalsIgnoreCase(coustom.getStatus(), "401")) {
                         // token失效，重置easyGo
                         this.easyGoClient = null;
                     } else {
-                        logger.errorf("【密码同步】失败, 响应=%s", coustom);
+                        logger.errorf("【" + usernameForEasyGo + " 密码同步】失败, 响应=%s", coustom);
                     }
                 }
             } else {
-                logger.error("【密码同步】失败, 请求无返回");
+                logger.error("【" + usernameForEasyGo + " 密码同步】失败, 请求无返回");
                 this.easyGoClient = null;
             }
         } catch (Exception e) {
-            logger.error("【密码同步】失败", e);
+            logger.error("【" + usernameForEasyGo + " 密码同步】失败", e);
             this.easyGoClient = null;
         }
 
@@ -167,7 +193,7 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
      * 判断用户是否在 OTP 白名单中。白名单以逗号分隔，逐项 trim 后做精确相等匹配，
      * 避免 {@code String.contains} 的子串匹配造成部分用户名被误命中。
      *
-     * @param otpWhitelist     逗号分隔的白名单配置
+     * @param otpWhitelist      逗号分隔的白名单配置
      * @param usernameForEasyGo 待校验的 EasyGo 用户名
      * @return 命中白名单返回 true
      */
