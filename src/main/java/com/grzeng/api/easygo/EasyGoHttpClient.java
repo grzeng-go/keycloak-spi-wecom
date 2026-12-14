@@ -56,6 +56,7 @@ public class EasyGoHttpClient {
     private String buildQueryString(UserRequest req) {
         StringBuilder sb = new StringBuilder("?");
         sb.append("action=").append(urlEncode(req.getAction()));
+        sb.append("&businessLine=").append(urlEncode(req.getBusinessLine()));
         sb.append("&token=").append(urlEncode(req.getToken()));
         sb.append("&username=").append(urlEncode(req.getUsername()));
         sb.append("&password=").append(urlEncode(req.getPassword()));
@@ -63,7 +64,14 @@ public class EasyGoHttpClient {
         return sb.toString();
     }
 
+    /**
+     * URL 编码。任何字段为 null 时返回空串，避免 URLEncoder.encode(null, ...) 抛出
+     * NullPointerException 导致整个事务提交后回调中断。
+     */
     private String urlEncode(String s) {
+        if (s == null) {
+            return "";
+        }
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 }

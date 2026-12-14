@@ -88,12 +88,41 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
         // 读取配置项（关键！）
         RequiredActionConfigModel config = context.getRealm().getRequiredActionConfigByAlias(getId());
         String url = config != null ? config.getConfigValue("url") : null;
+        String action = config != null ? config.getConfigValue("action") : null;
+        String businessLine = config != null ? config.getConfigValue("businessLine") : null;
         String token = config != null ? config.getConfigValue("token") : null;
         String rsaKey = config != null ? config.getConfigValue("rsaKey") : null;
-        logger.infof("【密码同步配置】 url=%s | token=%s | rsa key=%s", url, token, rsaKey);
+        // 私钥属于敏感信息，日志中只保留前缀用于确认配置已加载，不再明文打印
+        String rsaKeyFingerprint = rsaKey == null ? null
+                : rsaKey.substring(0, Math.min(8, rsaKey.length())) + "***";
+        logger.infof("【密码同步配置】 url=%s | action=%s | businessLine=%s | token=%s | rsa key=%s",
+                url, action, businessLine, token, rsaKeyFingerprint);
 
         UserModel user = context.getUser();
-        String usernameForEasyGo = user.getFirstAttribute("EasyGo");
+        String keycloakUsername = user != null ? user.getUsername() : null;
+        String usernameForEasyGo = user != null ? user.getFirstAttribute("EasyGo") : null;
+        // EasyGo 属性缺失或为空时，回退使用 Keycloak 用户名
+        if (StringUtils.isBlank(usernameForEasyGo)) {
+            usernameForEasyGo = keycloakUsername;
+        }
+
+        // 关键校验：EasyGo 用户名为空时直接跳过。
+        // 原逻辑会把 null 传入 UserRequest，最终在 URLEncoder.encode(null) 处抛 NPE，
+        // 导致事务提交后的同步回调整个中断；即使编码通过，签名也会被算成 "null..." 而校验失败。
+        if (StringUtils.isBlank(usernameForEasyGo)) {
+            logger.warnf("【密码同步】跳过：用户未配置 EasyGo 属性且 Keycloak 用户名为空，无法确定同步用户名");
+            return;
+        }
+        if (StringUtils.isBlank(password)) {
+            logger.warnf("【密码同步】跳过：用户 %s 未取到新密码", usernameForEasyGo);
+            return;
+        }
+        if (StringUtils.isBlank(url) || StringUtils.isBlank(action)
+                || StringUtils.isBlank(token) || StringUtils.isBlank(rsaKey)) {
+            logger.warnf("【密码同步】跳过：Required Action 配置不完整，url/action/token/rsaKey 均不能为空");
+            return;
+        }
+
         String passwordMd5 = MD5Utils.md5(password);
         String data = String.format("%s%s%s", usernameForEasyGo, passwordMd5, token);
         try {
@@ -103,7 +132,9 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
             }
             String sign = RSAUtils.sign(data, rsaKey);
             UserRequest userRequest = new UserRequest();
-            userRequest.setAction("syncPassword");
+            //userRequest.setAction("syncPassword");
+            userRequest.setAction(action);
+            userRequest.setBusinessLine(businessLine);
             userRequest.setToken(token);
             userRequest.setUsername(usernameForEasyGo);
             userRequest.setPassword(passwordMd5);
@@ -171,7 +202,7 @@ public class SyncPasswordRequiredAction extends UpdatePassword {
         }
 
         RequiredActionConfigModel config = context.getRealm().getRequiredActionConfigByAlias(getId());
-        boolean enableOTP = Boolean.parseBoolean(config.getConfigValue("enableOTP"));
+        boolean enableOTP = config != null && Boolean.parseBoolean(config.getConfigValue("enableOTP"));
         if (enableOTP) {
             String otpWhitelist = config.getConfigValue("otpWhitelist");
             String usernameForEasyGo = context.getUser().getFirstAttribute("EasyGo");

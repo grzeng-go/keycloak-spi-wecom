@@ -16,6 +16,10 @@ public class UserRequest {
     @QueryParam("action")
     private String action;
 
+    @SerializedName("businessLine")
+    @QueryParam("businessLine")
+    private String businessLine;
+
     @SerializedName("token")
     @QueryParam("token")
     private String token;
@@ -31,6 +35,14 @@ public class UserRequest {
     @SerializedName("sign")
     @QueryParam("sign")
     private String sign;
+
+    public String getBusinessLine() {
+        return businessLine;
+    }
+
+    public void setBusinessLine(String businessLine) {
+        this.businessLine = businessLine;
+    }
 
     public String getAction() {
     return action;
